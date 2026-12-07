@@ -5,6 +5,8 @@ import android.graphics.Bitmap
 import android.os.SystemClock
 import android.util.Log
 import com.hartmann.pixeldream.diffusion.StableDiffusion
+import com.hartmann.pixeldream.model.safety.ImageSafetyPolicy
+import com.hartmann.pixeldream.model.safety.NsfwImageClassifier
 import java.io.File
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -28,7 +30,6 @@ class ModelSessionManager(
 ) {
     private companion object {
         const val TAG = "ModelSessionManager"
-        const val NEGATIVE_PROMPT = "blurry, low quality, distorted, deformed, watermark, text"
         const val SAFE_RETRY_STEPS = 20
         const val TIMING_TAG = "PixelDreamTiming"
     }
@@ -37,6 +38,7 @@ class ModelSessionManager(
     private var enhancer: GemmaPromptEnhancer? = null
     private var imageGenerator: StableDiffusion? = null
     private val safetyChecker: PromptSafetyChecker = LocalPromptSafetyChecker()
+    private val imageChecker = NsfwImageClassifier(context)
     private val cleanupScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val gpu = GpuBackendStore(context).also { it.recoverFromCrash() }
 
@@ -54,6 +56,20 @@ class ModelSessionManager(
         }
 
     fun checkSafety(prompt: String): SafetyResult = safetyChecker.check(prompt)
+
+    /**
+     * The on-device AI check: asks Gemma whether [prompt] is safe to draw. A failure to run
+     * counts as unsafe, so the caller blocks the prompt (fail closed).
+     */
+    suspend fun isPromptSafeByGemma(descriptor: ModelDescriptor, prompt: String): Boolean =
+        lock.withLock {
+            val modelFile = storage.fileFor(descriptor)
+            if (!modelFile.exists()) return@withLock false
+            val active = enhancer ?: GemmaPromptEnhancer(context, modelFile).also { enhancer = it }
+            active.isSafe(prompt)
+                .onFailure { Log.w(TAG, "AI prompt check could not run; blocking", it) }
+                .getOrDefault(false)
+        }
 
     suspend fun generateImage(
         descriptor: ModelDescriptor,
@@ -81,7 +97,7 @@ class ModelSessionManager(
 
             suspend fun render(stepCount: Int, renderSeed: Long): Bitmap = generator.generate(
                 prompt = prompt,
-                negativePrompt = NEGATIVE_PROMPT,
+                negativePrompt = SAFETY_NEGATIVE_PROMPT,
                 width = width,
                 height = height,
                 steps = stepCount,
@@ -136,6 +152,15 @@ class ModelSessionManager(
             val onGpu = generator.isGpuActive
             gpu.recordRun(onGpu, seconds, width, steps)
             Log.i(TIMING_TAG, "backend=%s size=%dx%d steps=%d seconds=%.1f".format(if (onGpu) "GPU" else "CPU", width, height, steps, seconds))
+            // Every picture is checked before it is shown or saved. If the check can't run,
+            // the picture is thrown away too.
+            val safe = runCatching { ImageSafetyPolicy.isSafe(imageChecker.score(bitmap)) }
+                .onFailure { Log.w(TAG, "Image check could not run; discarding the image", it) }
+                .getOrDefault(false)
+            if (!safe) {
+                bitmap.recycle()
+                throw UnsafeImageException()
+            }
             persist(bitmap)
         }
     }
@@ -206,6 +231,7 @@ class ModelSessionManager(
         imageGenerator?.close()
         imageGenerator = null
         loadedWithGpuRequest = null
+        imageChecker.close()
     }
 
     /**
@@ -217,3 +243,8 @@ class ModelSessionManager(
         cleanupScope.launch { release() }
     }
 }
+
+/** The finished picture failed the image safety check and was discarded unseen. */
+class UnsafeImageException : Exception(
+    "PixelDream's safety check stopped this picture, so it wasn't shown or saved. Try a different idea.",
+)

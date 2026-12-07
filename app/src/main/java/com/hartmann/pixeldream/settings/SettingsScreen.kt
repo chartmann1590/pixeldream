@@ -100,6 +100,14 @@ fun SettingsScreen(onOpenAdFree: () -> Unit, onOpenMoreApps: () -> Unit = {}) {
 
         SectionTitle("Generation defaults")
         SettingsCard {
+            SettingRow(
+                "Safety filters",
+                "Always on. Every prompt and every picture is checked on this phone, and nude, " +
+                    "sexual, violent or hateful images are never shown or saved.",
+            ) {
+                Text("On", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+            }
+            HorizontalDivider()
             SettingRow("Enhance with Gemma 4", "Richer prompts before diffusion") {
                 Switch(defaults.enhancePrompts, { save(defaults.copy(enhancePrompts = it)) })
             }

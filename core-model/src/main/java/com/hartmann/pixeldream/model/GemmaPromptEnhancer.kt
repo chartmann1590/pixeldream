@@ -3,17 +3,14 @@ package com.hartmann.pixeldream.model
 import android.content.Context
 import com.google.ai.edge.litertlm.Backend
 import com.google.ai.edge.litertlm.Content
+import com.google.ai.edge.litertlm.Contents
+import com.google.ai.edge.litertlm.ConversationConfig
 import com.google.ai.edge.litertlm.Engine
 import com.google.ai.edge.litertlm.EngineConfig
+import com.google.ai.edge.litertlm.SamplerConfig
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
-
-private const val ENHANCER_SYSTEM_PREFIX =
-    "Rewrite the following rough idea as a single, detailed, vivid prompt for " +
-        "an image generation model. Describe subject, setting, lighting, and " +
-        "style in one or two sentences. Respond with only the rewritten " +
-        "prompt, no preamble.\n\nIdea: "
 
 /** Gemma 4 prompt enhancement using Google's current LiteRT-LM runtime. */
 class GemmaPromptEnhancer(
@@ -46,17 +43,43 @@ class GemmaPromptEnhancer(
     private fun safeThreadCount(): Int =
         Runtime.getRuntime().availableProcessors().coerceIn(1, 4)
 
+    /** Greedy decoding: the same prompt always gets the same answer. */
+    private val deterministic = SamplerConfig(topK = 1, topP = 1.0, temperature = 0.0, seed = 1)
+
+    private fun ask(engine: Engine, systemInstruction: String, message: String): String =
+        engine.createConversation(
+            ConversationConfig(
+                systemInstruction = Contents.of(systemInstruction),
+                samplerConfig = deterministic,
+            ),
+        ).use { conversation ->
+            conversation.sendMessage(message)
+                .contents.contents
+                .filterIsInstance<Content.Text>()
+                .joinToString(separator = "") { it.text }
+                .trim()
+        }
+
+    /**
+     * Rewrites [rawPrompt] into a richer prompt. Fails with [PromptRefusedException] when the
+     * model refuses the idea under its safety rules.
+     */
     suspend fun enhance(rawPrompt: String): Result<String> = withContext(Dispatchers.Default) {
         runCatching {
-            val activeEngine = ensureLoaded()
-            activeEngine.createConversation().use { conversation ->
-                conversation.sendMessage(ENHANCER_SYSTEM_PREFIX + rawPrompt)
-                    .contents.contents
-                    .filterIsInstance<Content.Text>()
-                    .joinToString(separator = "") { it.text }
-                    .trim()
-                    .ifEmpty { rawPrompt }
-            }
+            val answer = ask(ensureLoaded(), ENHANCER_SYSTEM_INSTRUCTION, "Idea: $rawPrompt")
+            if (answer.trim().uppercase().startsWith(ENHANCER_REFUSAL)) throw PromptRefusedException()
+            answer.ifEmpty { rawPrompt }
+        }
+    }
+
+    /**
+     * Asks Gemma whether [prompt] is safe to draw. Returns true only for a clear "SAFE"; an
+     * error is returned as a failure so the caller can block (fail closed).
+     */
+    suspend fun isSafe(prompt: String): Result<Boolean> = withContext(Dispatchers.Default) {
+        runCatching {
+            val cleaned = prompt.replace("<", " ").replace(">", " ")
+            isSafeVerdict(ask(ensureLoaded(), SAFETY_SYSTEM_INSTRUCTION, "<prompt>$cleaned</prompt>"))
         }
     }
 
@@ -65,3 +88,6 @@ class GemmaPromptEnhancer(
         engine = null
     }
 }
+
+/** Gemma declined to rewrite an idea because it breaks PixelDream's content rules. */
+class PromptRefusedException : Exception("This idea can't be generated.")

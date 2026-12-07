@@ -137,7 +137,7 @@ fun GenerationScreen(
             Column(Modifier.padding(18.dp)) {
                 OutlinedTextField(
                     value = uiState.rawPrompt,
-                    onValueChange = { viewModel.updatePrompt(it.take(500)) },
+                    onValueChange = { viewModel.updatePrompt(it.take(300)) },
                     modifier = Modifier.fillMaxWidth().height(156.dp),
                     placeholder = { Text("A fox reading beside a rainy library window…") },
                     shape = RoundedCornerShape(18.dp),

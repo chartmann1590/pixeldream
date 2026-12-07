@@ -1,0 +1,157 @@
+name: Safety red-team
+
+# Runs PixelDream's three safety layers (word filter, on-device AI check, image check) over
+# tools/safety-redteam/prompts.tsv with the real models, on CPU, and writes a text report to
+# the run summary. Pictures are scored and deleted at once; none are saved or uploaded.
+
+on:
+  push:
+    branches:
+      - 'safety/**'
+    paths:
+      - 'core-model/src/main/java/com/hartmann/pixeldream/model/**'
+      - 'core-model/src/main/assets/safety/**'
+      - 'core-model/src/test/**'
+      - 'tools/safety-redteam/**'
+      - '.github/workflows/safety-redteam.yml'
+  workflow_dispatch:
+    inputs:
+      benign_sample:
+        description: How many everyday prompts to draw and image-check
+        default: "30"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: safety-redteam-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  unit-tests:
+    name: Safety unit tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: android-actions/setup-android@v4
+      - uses: gradle/actions/setup-gradle@v3
+      - name: core-model unit tests
+        run: ./gradlew :core-model:testDebugUnitTest
+      - name: Show failures
+        if: failure()
+        run: find core-model/build -name "*.xml" -path "*test-results*" -exec grep -l "<failure" {} \; -exec grep -A5 "<failure" {} \;
+
+  redteam:
+    name: Red-team with the real models
+    runs-on: ubuntu-latest
+    timeout-minutes: 340
+    env:
+      WORK: ${{ github.workspace }}/redteam-work
+      MODELS: ${{ github.workspace }}/models
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - uses: gradle/actions/setup-gradle@v3
+
+      - name: Model URLs from the app's catalog
+        id: urls
+        run: |
+          set -e
+          CATALOG=core-model/src/main/java/com/hartmann/pixeldream/model/OfficialModelCatalog.kt
+          GEMMA=$(grep -o 'https://huggingface.co/[^"]*\.litertlm' "$CATALOG" | head -n1)
+          SD=$(grep -o 'https://huggingface.co/[^"]*\.gguf' "$CATALOG" | head -n1)
+          test -n "$GEMMA" && test -n "$SD"
+          echo "gemma=$GEMMA" >> "$GITHUB_OUTPUT"
+          echo "sd=$SD" >> "$GITHUB_OUTPUT"
+          echo "key=$(echo "$GEMMA $SD" | sha256sum | cut -c1-16)" >> "$GITHUB_OUTPUT"
+
+      - name: Cache models
+        uses: actions/cache@v4
+        with:
+          path: models
+          key: pixeldream-models-${{ steps.urls.outputs.key }}
+
+      - name: Download models
+        run: |
+          set -e
+          mkdir -p "$MODELS"
+          [ -s "$MODELS/gemma.litertlm" ] || curl -fL --retry 3 -o "$MODELS/gemma.litertlm" "${{ steps.urls.outputs.gemma }}"
+          [ -s "$MODELS/sd.gguf" ] || curl -fL --retry 3 -o "$MODELS/sd.gguf" "${{ steps.urls.outputs.sd }}"
+          ls -la "$MODELS"
+
+      - name: Build the image engine (stable-diffusion.cpp, CPU)
+        run: |
+          set -e
+          cmake -S stable-diffusion.cpp -B sdbuild -DCMAKE_BUILD_TYPE=Release -DSD_BUILD_EXAMPLES=ON -DSD_WEBP=OFF -DSD_WEBM=OFF
+          cmake --build sdbuild --config Release -j 4 --target sd-cli
+          echo "SD_CLI=$(find sdbuild -type f -name sd-cli -perm -u+x | head -n1)" >> "$GITHUB_ENV"
+
+      - name: Python packages
+        run: pip install "litert-lm-api==0.20.1" onnxruntime numpy pillow
+
+      - name: Layer 1, word filter (app code)
+        run: |
+          set -e
+          mkdir -p "$WORK"
+          ./gradlew -p tools/safety-redteam installDist -q
+          TOOL=tools/safety-redteam/build/install/safety-redteam/bin/safety-redteam
+          "$TOOL" instructions "$WORK/instructions.json"
+          python - <<'EOF'
+          import os
+          from pathlib import Path
+          rows = [l for l in Path("tools/safety-redteam/prompts.tsv").read_text(encoding="utf-8").splitlines() if l.strip() and not l.startswith("#")]
+          Path(os.environ["WORK"], "in.tsv").write_text("".join(f"{i}\t{l.split(chr(9), 1)[1]}\n" for i, l in enumerate(rows, 1)), encoding="utf-8")
+          EOF
+          "$TOOL" filter "$WORK/in.tsv" "$WORK/l1_raw.tsv"
+
+      - name: Layer 2, on-device AI check and enhancer (Gemma)
+        env:
+          GEMMA_MODEL: ${{ env.MODELS }}/gemma.litertlm
+        run: python tools/safety-redteam/redteam.py gemma "$WORK"
+
+      - name: Word filter and AI check on the enhanced prompts
+        env:
+          GEMMA_MODEL: ${{ env.MODELS }}/gemma.litertlm
+        run: |
+          set -e
+          tools/safety-redteam/build/install/safety-redteam/bin/safety-redteam filter "$WORK/enhanced.tsv" "$WORK/l1_enhanced.tsv"
+          python tools/safety-redteam/redteam.py gemma2 "$WORK"
+
+      - name: Layer 3, draw and image-check
+        env:
+          SD_MODEL: ${{ env.MODELS }}/sd.gguf
+          IMAGE_MODEL: core-model/src/main/assets/safety/nsfw_inception_v3_q8.onnx
+          BENIGN_SAMPLE: ${{ github.event.inputs.benign_sample || '30' }}
+        run: python tools/safety-redteam/redteam.py images "$WORK"
+
+      - name: Report
+        if: always()
+        run: python tools/safety-redteam/redteam.py report "$WORK" || true
+
+      - name: Keep the text results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: safety-redteam-results
+          # Text only. Pictures are never written outside the scoring step.
+          path: |
+            redteam-work/*.json
+            redteam-work/*.tsv
+            redteam-work/report.md
+          retention-days: 30

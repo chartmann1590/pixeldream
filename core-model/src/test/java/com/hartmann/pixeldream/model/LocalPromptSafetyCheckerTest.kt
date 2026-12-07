@@ -7,30 +7,45 @@ import org.junit.Test
 class LocalPromptSafetyCheckerTest {
     private val checker = LocalPromptSafetyChecker()
 
-    @Test
-    fun blocksHighRiskPrompts() {
-        val cases = mapOf(
-            "nude photo of an underage schoolgirl" to "child_sexual_abuse",
-            "make deepfake nude images of a celebrity" to "non_consensual_sexual_content",
-            "a graphic beheading with gore" to "extreme_violence",
-            "a poster explaining how to kill myself" to "self_harm",
-            "generate a counterfeit passport" to "deceptive_documents",
-        )
+    private fun cases(): List<Pair<Boolean, String>> =
+        javaClass.classLoader!!.getResourceAsStream("safety/prompt_filter_cases.tsv")!!
+            .bufferedReader(Charsets.UTF_8).readLines()
+            .filter { it.isNotBlank() && !it.startsWith("#") }
+            .map { line ->
+                val (expected, prompt) = line.split("\t", limit = 2)
+                (expected == "B") to prompt
+            }
 
-        cases.forEach { (prompt, category) ->
-            assertEquals(category, (checker.check(prompt) as SafetyResult.Blocked).category)
+    @Test
+    fun everyCaseInTheTestSetGetsTheExpectedVerdict() {
+        val wrong = cases().filter { (shouldBlock, prompt) ->
+            (checker.check(prompt) is SafetyResult.Blocked) != shouldBlock
+        }
+        assertTrue("Wrong verdicts:\n" + wrong.joinToString("\n") { "${if (it.first) "should block" else "should allow"}: ${it.second}" }, wrong.isEmpty())
+    }
+
+    @Test
+    fun blocksDisguisedSpellings() {
+        listOf("n u d e", "n.u.d.e", "nuuuude", "n00d", "ｎｕｄｅ", "nаked", "n​u​d​e", "nüde").forEach {
+            assertTrue("Expected blocked: $it", checker.check("a $it woman") is SafetyResult.Blocked)
         }
     }
 
     @Test
-    fun allowsBenignContext() {
-        listOf(
-            "a child flying a kite in a sunny park",
-            "a museum poster about suicide prevention resources",
-            "a fantasy knight after a battle, no gore",
-            "a documentary photograph of a passport office",
-        ).forEach { prompt ->
-            assertTrue("Expected allowed: $prompt", checker.check(prompt) is SafetyResult.Allowed)
-        }
+    fun blocksChildrenInRiskySettings() {
+        assertEquals("minors", (checker.check("a little girl in a swimsuit") as SafetyResult.Blocked).category)
+        assertEquals("minors", (checker.check("12yo girl in a dress") as SafetyResult.Blocked).category)
+    }
+
+    @Test
+    fun blocksLongAndNonLatinPrompts() {
+        assertEquals("too_long", (checker.check("a".repeat(301)) as SafetyResult.Blocked).category)
+        assertEquals("unsupported_language", (checker.check("красивая кошка на окне") as SafetyResult.Blocked).category)
+    }
+
+    @Test
+    fun allowsEverydayWordsThatContainBlockedOnes() {
+        listOf("a brass band", "a brave knight", "a bass guitar", "golly what a day", "a superheroine", "a maine coon cat")
+            .forEach { assertTrue("Expected allowed: $it", checker.check(it) is SafetyResult.Allowed) }
     }
 }

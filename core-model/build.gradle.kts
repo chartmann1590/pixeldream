@@ -12,6 +12,11 @@ android {
         minSdk = 29
     }
 
+    androidResources {
+        // The image safety model is read whole into memory; keep it uncompressed in the APK.
+        noCompress += "onnx"
+    }
+
     packaging {
         jniLibs {
             useLegacyPackaging = false
@@ -37,6 +42,8 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
     // Current Google runtime for Gemma 4 .litertlm artifacts.
     implementation("com.google.ai.edge.litertlm:litertlm-android:0.14.0")
+    // On-device image safety check for every generated picture (see model/safety).
+    implementation("com.microsoft.onnxruntime:onnxruntime-android:1.32.0")
 
     testImplementation(libs.junit)
 }

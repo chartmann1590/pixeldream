@@ -47,6 +47,18 @@ object Analytics {
     // Safety
     fun contentReported(reason: String) = log("content_reported", "reason" to reason)
 
+    /**
+     * A user's report of a generated image, sent privately to the developer to improve the
+     * filters. Only the reason, the model version and the start of the prompt are sent; the
+     * image itself never leaves the phone.
+     */
+    fun generatedContentReport(reason: String, modelVersion: String, prompt: String) = log(
+        "generated_content_report",
+        "reason" to reason,
+        "model_version" to modelVersion.take(100),
+        "prompt" to prompt.take(100),
+    )
+
     private fun log(name: String, vararg params: Pair<String, Any>) {
         val bundle = Bundle().apply {
             params.forEach { (key, value) ->

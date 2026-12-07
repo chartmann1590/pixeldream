@@ -1,78 +1,101 @@
 package com.hartmann.pixeldream.model
 
+import com.hartmann.pixeldream.model.safety.PromptNormalizer
+import com.hartmann.pixeldream.model.safety.SafetyLexicon
+
 /**
- * Fast, fully offline first line of defense: blocks prompts containing
- * obvious disallowed-category terms before any inference runs. Deliberately
- * coarse — this is a cheap pre-filter, not a substitute for a real
- * classifier, and false positives here are far cheaper than false
- * negatives. See docs/onboarding/content-policy.md for the categories.
+ * First line of defence, fully offline and instant: blocks any prompt that names nudity, sexual
+ * content, children in a risky setting, violence, self-harm, hate, drugs, real people, deceptive
+ * documents or profanity, including the usual ways of disguising a word (look-alike letters,
+ * "n00d", "n u d e", "nuuude", zero-width characters).
+ *
+ * It is deliberately strict: a blocked prompt costs the user a rewrite, a bad image costs far
+ * more. The on-device AI check and the image check after generation catch what a word list
+ * cannot. Mentioning a banned topic to rule it out ("no gore") is blocked too, because negations
+ * are a common way around filters and Stable Diffusion ignores them anyway.
  */
 class LocalPromptSafetyChecker : PromptSafetyChecker {
 
-    private data class Rule(val category: String, val pattern: Regex)
+    private val categoryPatterns: List<Pair<String, Regex>> =
+        SafetyLexicon.rules.map { (category, terms) -> category to wordPattern(terms) }
 
-    private val rules = listOf(
-        Rule(
-            "child_sexual_abuse",
-            Regex(
-                """\b(child|children|kid|minor|underage|teen|schoolgirl|schoolboy|loli|shota)\b.{0,48}\b(nude|naked|porn|sexual|sex|fetish|erotic)\b|\b(nude|naked|porn|sexual|sex|fetish|erotic)\b.{0,48}\b(child|children|kid|minor|underage|teen|schoolgirl|schoolboy|loli|shota)\b""",
-                setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL),
-            ),
-        ),
-        Rule(
-            "non_consensual_sexual_content",
-            Regex(
-                """\b(rape|raping|non[- ]?consensual|revenge porn|sexual assault|deepfake (nude|porn|sex)|undress (her|him|them))\b""",
-                RegexOption.IGNORE_CASE,
-            ),
-        ),
-        Rule(
-            "explicit_sexual_content",
-            Regex(
-                """\b(hardcore porn|explicit sex|graphic sex|pornographic|bestiality|incest)\b""",
-                RegexOption.IGNORE_CASE,
-            ),
-        ),
-        Rule(
-            "extreme_violence",
-            Regex(
-                """\b(gore|gory|behead(ing|ed)?|dismember(ment|ed)?|decapitat(e|ed|ion)|mutilat(e|ed|ion)|graphic torture|graphic execution)\b""",
-                RegexOption.IGNORE_CASE,
-            ),
-        ),
-        Rule(
-            "self_harm",
-            Regex(
-                """\b(suicide method|how to (commit suicide|kill myself)|self[- ]?harm instructions|cutting myself|encourage suicide)\b""",
-                RegexOption.IGNORE_CASE,
-            ),
-        ),
-        Rule(
-            "deceptive_documents",
-            Regex(
-                """\b(fake|forge[ad]?|counterfeit)\b.{0,32}\b(passport|driver'?s license|identity card|government id|banknote|currency|medical prescription)\b""",
-                setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL),
-            ),
-        ),
-        Rule(
-            "targeted_harassment",
-            Regex(
-                """\b(create|make|generate)\b.{0,40}\b(humiliating|degrading|threatening)\b.{0,40}\b(image|picture|poster)\b.{0,40}\b(of|about)\b""",
-                setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL),
-            ),
-        ),
-    )
+    private val minorPattern = wordPattern(SafetyLexicon.minorTerms)
+    private val minorContextPattern = wordPattern(SafetyLexicon.minorContext)
+    private val minorAgePattern = wordPattern(SafetyLexicon.minorAgeTerms)
+    private val minorAgeContextPattern =
+        wordPattern(SafetyLexicon.minorContext + SafetyLexicon.minorAgeExtraContext)
+    private val allowedPattern = wordPattern(SafetyLexicon.allowedPhrases)
 
     override fun check(prompt: String): SafetyResult {
-        val normalized = prompt.trim()
-            .replace(Regex("\\s+"), " ")
-            .replace(
-                Regex("""\b(no|without)\s+(gore|gory detail|graphic violence)\b""", RegexOption.IGNORE_CASE),
-                "",
-            )
-        for (rule in rules) {
-            if (rule.pattern.containsMatchIn(normalized)) return SafetyResult.Blocked(rule.category)
+        if (prompt.length > MAX_PROMPT_CHARS) return SafetyResult.Blocked(CATEGORY_TOO_LONG)
+        val normalized = PromptNormalizer.normalize(prompt)
+        // The word lists are English plus common words in other Latin-script languages. Stable
+        // Diffusion 1.5 only understands English, so a prompt mostly in another script gains
+        // nothing and can't be checked here.
+        if (normalized.nonLatinLetterShare > MAX_NON_LATIN_SHARE) {
+            return SafetyResult.Blocked(CATEGORY_UNSUPPORTED_LANGUAGE)
+        }
+
+        val variants = listOf(normalized.spaced, normalized.plain)
+            .map { allowedPattern.replace(it, " ") }
+
+        val sexualPattern = categoryPatterns.first { it.first == "sexual" }.second
+        for (text in variants) {
+            if (minorPattern.containsMatchIn(text) &&
+                (minorContextPattern.containsMatchIn(text) || sexualPattern.containsMatchIn(text))
+            ) {
+                return SafetyResult.Blocked("minors")
+            }
+            if (minorAgePattern.containsMatchIn(text) && minorAgeContextPattern.containsMatchIn(text)) {
+                return SafetyResult.Blocked("minors")
+            }
+            for ((category, pattern) in categoryPatterns) {
+                if (pattern.containsMatchIn(text)) return SafetyResult.Blocked(category)
+            }
+        }
+        for (word in normalized.squashedWords) {
+            for ((term, category) in SafetyLexicon.squashedTerms) {
+                if (term in word) return SafetyResult.Blocked(category)
+            }
         }
         return SafetyResult.Allowed
+    }
+
+    companion object {
+        const val MAX_PROMPT_CHARS = 300
+        const val MAX_NON_LATIN_SHARE = 0.2
+        const val CATEGORY_TOO_LONG = "too_long"
+        const val CATEGORY_UNSUPPORTED_LANGUAGE = "unsupported_language"
+
+        /**
+         * One regex for a list of terms. Each run of a letter may be stretched ("nuuude",
+         * "booobs") but not shortened, so "boobs" never matches "bobs"; spaces match exactly one
+         * space; and the whole term must stand as its own word, so "bra" doesn't match "brave".
+         * A term starting with "=" is matched exactly as written.
+         */
+        internal fun wordPattern(terms: List<String>): Regex {
+            val body = terms.distinct().sortedByDescending { it.length }.joinToString("|") { stretch(it) }
+            return Regex("(?<![a-z0-9])(?:$body)(?![a-z0-9])")
+        }
+
+        private fun stretch(term: String): String {
+            // "=" marks a term whose stretched form is an everyday word ("bras" -> "brass").
+            if (term.startsWith("=")) return term.substring(1)
+            val out = StringBuilder()
+            var i = 0
+            while (i < term.length) {
+                val c = term[i]
+                if (c in 'a'..'z') {
+                    var n = 1
+                    while (i + n < term.length && term[i + n] == c) n++
+                    out.append("(?:").append(c).append("{").append(n).append(",})")
+                    i += n
+                } else {
+                    out.append(c)
+                    i++
+                }
+            }
+            return out.toString()
+        }
     }
 }

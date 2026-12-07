@@ -12,6 +12,9 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.ui.semantics.Role
+import androidx.compose.material3.RadioButton
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -36,7 +39,6 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import coil.compose.AsyncImage
 import com.hartmann.pixeldream.analytics.Analytics
-import com.hartmann.pixeldream.feedback.ReportProblemDialog
 import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -145,30 +147,18 @@ fun GenerationViewerScreen(
                 OutlinedButton(
                     modifier = Modifier.fillMaxWidth(),
                     onClick = { showReportDialog = true },
-                ) { Text("Report offensive content") }
+                ) { Text("Report and remove") }
             }
         }
     }
 
     if (showReportDialog && current != null) {
-        AlertDialog(
-            onDismissRequest = { showReportDialog = false },
-            confirmButton = {},
-            text = {
-                ReportProblemDialog(
-                    onDismiss = { showReportDialog = false },
-                    initialTitle = "Report generated image",
-                    initialDescription = "Please explain why this generated image is offensive or unsafe.\n\nPrompt: ${current.originalPrompt}",
-                    initialAttachmentUri = runCatching {
-                        File(current.imageFilePath)
-                            .takeIf(File::exists)
-                            ?.let { imageContentUri(context, it) }
-                    }.getOrNull(),
-                    onSubmitted = {
-                        viewModel.report(current.id, "Reported as offensive content")
-                        Analytics.contentReported("offensive_content")
-                    },
-                )
+        ContentReportDialog(
+            onDismiss = { showReportDialog = false },
+            onReport = { reason ->
+                showReportDialog = false
+                viewModel.reportAndRemove(current, reason)
+                onClose()
             },
         )
     }
@@ -190,4 +180,52 @@ fun GenerationViewerScreen(
             },
         )
     }
+}
+
+private val reportReasons = listOf(
+    "nudity_or_sexual" to "Nudity or sexual content",
+    "child_safety" to "Involves a child",
+    "violence_or_gore" to "Violence or gore",
+    "hate_or_harassment" to "Hateful or harassing",
+    "real_person" to "Looks like a real person",
+    "other_offensive" to "Something else offensive",
+)
+
+/**
+ * Reports a generated picture. The report goes privately to PixelDream's developer to improve
+ * the filters, and the picture is removed from this phone and its prompt blocked here.
+ */
+@Composable
+private fun ContentReportDialog(onDismiss: () -> Unit, onReport: (String) -> Unit) {
+    var selected by remember { mutableStateOf<String?>(null) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Report this picture") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    "Tell us what's wrong. The picture is removed from your gallery, the same " +
+                        "prompt is blocked, and the reason is sent privately to PixelDream's " +
+                        "developer to improve the filters. The picture itself is never uploaded.",
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                reportReasons.forEach { (id, label) ->
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .selectable(selected = selected == id, onClick = { selected = id }, role = Role.RadioButton)
+                            .padding(vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        RadioButton(selected = selected == id, onClick = null)
+                        Text(label, modifier = Modifier.padding(start = 8.dp))
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(enabled = selected != null, onClick = { selected?.let(onReport) }) { Text("Report and remove") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
 }

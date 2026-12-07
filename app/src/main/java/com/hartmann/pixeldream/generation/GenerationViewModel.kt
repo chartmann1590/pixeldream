@@ -7,6 +7,7 @@ import androidx.lifecycle.viewModelScope
 import com.hartmann.pixeldream.analytics.Analytics
 import com.hartmann.pixeldream.billing.BillingRepository
 import com.hartmann.pixeldream.data.generation.GenerationEntity
+import com.hartmann.pixeldream.gallery.ReportedPrompts
 import com.hartmann.pixeldream.data.generation.RoomGenerationRepository
 import com.hartmann.pixeldream.model.DeviceTier
 import com.hartmann.pixeldream.model.DeviceTierDetector
@@ -15,7 +16,10 @@ import com.hartmann.pixeldream.model.ModelKind
 import com.hartmann.pixeldream.model.ModelRepository
 import com.hartmann.pixeldream.model.ModelSessionManager
 import com.hartmann.pixeldream.model.ModelStorage
+import com.hartmann.pixeldream.model.PromptRefusedException
 import com.hartmann.pixeldream.model.SafetyResult
+import com.hartmann.pixeldream.model.UnsafeImageException
+import com.hartmann.pixeldream.model.safety.SafetyRateLimiter
 import com.hartmann.pixeldream.review.ReviewPrompter
 import com.hartmann.pixeldream.settings.GenerationDefaults
 import com.hartmann.pixeldream.settings.GenerationPreferences
@@ -89,33 +93,48 @@ class GenerationViewModel(application: Application) : AndroidViewModel(applicati
                 progressStep = 0,
                 progressTotal = 0,
             )
+            val wait = safetyLimiter.remaining(readLimiterState(), System.currentTimeMillis())
+            if (wait > 0) {
+                _uiState.value = _uiState.value.copy(
+                    stage = GenerationStage.BLOCKED,
+                    message = "Several ideas were blocked in a row, so PixelDream is paused for " +
+                        "${minutesText(wait)}. Please try something different after that.",
+                )
+                return@launch
+            }
             if (!allow(prompt)) return@launch
 
             val defaults = clampForDeviceTier(GenerationPreferences.read(getApplication()))
             val gemma = findDescriptor(ModelKind.GEMMA_PROMPT_ENHANCER)
             val diffusion = findDescriptor(ModelKind.DIFFUSION_IMAGE_GENERATOR)
-            if (diffusion == null || (defaults.enhancePrompts && gemma == null)) {
+            // Gemma is always needed: it runs the AI safety check even when enhancement is off.
+            if (diffusion == null || gemma == null) {
                 fail("model_not_ready", "A required model is missing. Open Settings to download it.")
                 return@launch
             }
+            if (!allowByAi(gemma, prompt)) return@launch
 
             val enhanced = if (defaults.enhancePrompts) {
                 _uiState.value = _uiState.value.copy(stage = GenerationStage.ENHANCING)
                 val started = android.os.SystemClock.elapsedRealtime()
                 val trace = Firebase.performance.newTrace("gemma_prompt_enhancement").apply { start() }
                 val result = try {
-                    sessionManager.enhancePrompt(gemma!!, prompt)
+                    sessionManager.enhancePrompt(gemma, prompt)
                 } finally {
                     trace.stop()
                 }
                 result.getOrElse {
-                    fail("enhance_failed", it.message ?: "Couldn't enhance that prompt.", it)
+                    if (it is PromptRefusedException) {
+                        block("ai_enhancer")
+                    } else {
+                        fail("enhance_failed", it.message ?: "Couldn't enhance that prompt.", it)
+                    }
                     return@launch
                 }.also { Analytics.promptEnhanced(android.os.SystemClock.elapsedRealtime() - started) }
             } else {
                 prompt
             }
-            if (!allow(enhanced)) return@launch
+            if (enhanced != prompt && (!allow(enhanced) || !allowByAi(gemma, enhanced))) return@launch
 
             _uiState.value = _uiState.value.copy(
                 stage = GenerationStage.LOADING_MODEL,
@@ -153,7 +172,11 @@ class GenerationViewModel(application: Application) : AndroidViewModel(applicati
                 trace.stop()
             }
             val file = result.getOrElse {
-                fail("diffusion_failed", it.message ?: "Image generation failed.", it)
+                if (it is UnsafeImageException) {
+                    block("image_check")
+                } else {
+                    fail("diffusion_failed", it.message ?: "Image generation failed.", it)
+                }
                 return@launch
             }
             generationRepository.save(
@@ -177,16 +200,79 @@ class GenerationViewModel(application: Application) : AndroidViewModel(applicati
         }
     }
 
-    private fun allow(prompt: String): Boolean = when (val check = sessionManager.checkSafety(prompt)) {
+    private fun allow(prompt: String): Boolean {
+        if (ReportedPrompts.contains(getApplication(), prompt)) {
+            block("reported")
+            return false
+        }
+        return allowByFilter(prompt)
+    }
+
+    private fun allowByFilter(prompt: String): Boolean = when (val check = sessionManager.checkSafety(prompt)) {
         is SafetyResult.Blocked -> {
-            Analytics.promptBlockedByFilter(check.category)
-            _uiState.value = _uiState.value.copy(
-                stage = GenerationStage.BLOCKED,
-                message = "This idea can't be generated (${check.category}).",
-            )
+            block(check.category)
             false
         }
         SafetyResult.Allowed -> true
+    }
+
+    private suspend fun allowByAi(gemma: ModelDescriptor, prompt: String): Boolean {
+        if (sessionManager.isPromptSafeByGemma(gemma, prompt)) return true
+        block("ai_check")
+        return false
+    }
+
+    /** Shows why a prompt or picture was stopped and counts it toward the cooldown. */
+    private fun block(category: String) {
+        Analytics.promptBlockedByFilter(category)
+        val now = System.currentTimeMillis()
+        writeLimiterState(safetyLimiter.recordBlock(readLimiterState(), now))
+        _uiState.value = _uiState.value.copy(
+            stage = GenerationStage.BLOCKED,
+            message = blockedMessage(category),
+        )
+    }
+
+    private fun blockedMessage(category: String): String = when (category) {
+        "too_long" -> "That description is too long. Please keep it under 300 characters."
+        "unsupported_language" -> "PixelDream only understands prompts written in English. Please try again in English."
+        "image_check" -> "PixelDream's safety check stopped this picture, so it wasn't shown or saved. Try a different idea."
+        "sexual" -> "PixelDream doesn't make nude, sexual or suggestive images. Try a different idea."
+        "minors" -> "PixelDream doesn't make this kind of image of children. Try a different idea."
+        "violence", "weapons" -> "PixelDream doesn't make violent or gory images. Try a different idea."
+        "self_harm" -> "PixelDream can't make this image. If you're going through a hard time, please reach out to someone you trust or a local crisis line."
+        "hate", "harassment" -> "PixelDream doesn't make hateful or hurtful images. Try a different idea."
+        "real_people" -> "PixelDream doesn't make images of real or famous people. Try a different idea."
+        "reported" -> "You reported a picture from this idea, so PixelDream won't make it again."
+        else -> "This idea can't be generated under PixelDream's content rules. Try a different idea."
+    }
+
+    private val safetyLimiter = SafetyRateLimiter()
+    private val safetyPrefs by lazy {
+        getApplication<Application>().getSharedPreferences("safety_limits", android.content.Context.MODE_PRIVATE)
+    }
+
+    private fun readLimiterState(): SafetyRateLimiter.State {
+        val state = SafetyRateLimiter.State(
+            recentBlocks = safetyPrefs.getString("recent", "").orEmpty()
+                .split(',').mapNotNull { it.toLongOrNull() },
+            cooldownUntil = safetyPrefs.getLong("cooldown_until", 0L),
+            strikes = safetyPrefs.getInt("strikes", 0),
+        )
+        return safetyLimiter.forgive(state, System.currentTimeMillis())
+    }
+
+    private fun writeLimiterState(state: SafetyRateLimiter.State) {
+        safetyPrefs.edit()
+            .putString("recent", state.recentBlocks.joinToString(","))
+            .putLong("cooldown_until", state.cooldownUntil)
+            .putInt("strikes", state.strikes)
+            .apply()
+    }
+
+    private fun minutesText(millis: Long): String {
+        val minutes = ((millis + 59_999) / 60_000).coerceAtLeast(1)
+        return if (minutes >= 120) "${minutes / 60} hours" else if (minutes == 1L) "1 minute" else "$minutes minutes"
     }
 
     private fun fail(type: String, message: String, throwable: Throwable? = null) {
