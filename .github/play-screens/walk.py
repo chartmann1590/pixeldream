@@ -61,6 +61,17 @@ print("foreground after launch:", foreground(), flush=True)
 crash = adb("logcat", "-d", "-b", "crash").stdout
 if crash.strip(): print("CRASH LOG\n" + crash[-6000:], flush=True)
 clear_system_dialogs(); shot("app")
+# Config changes (rotate, dark mode) recreate the activity: check that the app survives them.
+if foreground() == pkg:
+    adb("logcat", "-c", "-b", "crash")
+    adb("shell", "settings", "put", "system", "accelerometer_rotation", "0")
+    adb("shell", "settings", "put", "system", "user_rotation", "1"); time.sleep(8); shot("rotated")
+    adb("shell", "settings", "put", "system", "user_rotation", "0"); time.sleep(8)
+    adb("shell", "cmd", "uimode", "night", "yes"); time.sleep(8); shot("dark_mode")
+    adb("shell", "cmd", "uimode", "night", "no"); time.sleep(8)
+    c = adb("logcat", "-d", "-b", "crash").stdout
+    print("CONFIG CHANGE CHECK:", "CRASHED\n" + c[-4000:] if pkg in c else "survived", "foreground", foreground(), flush=True)
+    if foreground() != pkg: relaunch()
 # Walk forward through onboarding-style buttons first.
 for _ in range(20):
     ns, _ = nodes(); fwd = [x for x in ns if FORWARD.match(x[0])]
