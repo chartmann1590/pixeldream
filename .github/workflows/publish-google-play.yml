@@ -281,6 +281,7 @@ jobs:
           releaseFiles: ${{ steps.artifacts.outputs.aab_path }}
           track: production
           status: ${{ inputs.release_status }}
+          changesNotSentForReview: ${{ inputs.release_status == 'draft' }}
           whatsNewDirectory: distribution/whatsnew
           mappingFile: ${{ steps.artifacts.outputs.mapping_path }}
 
