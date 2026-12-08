@@ -35,6 +35,8 @@ PRIVACY_POLICY_URL = os.environ.get(
     "PLAY_PRIVACY_POLICY_URL"
 ) or "https://chartmann1590.github.io/pixeldream/privacy/"
 
+NOT_SENT = (os.environ.get("PLAY_CHANGES_NOT_SENT_FOR_REVIEW") or "").lower() == "true"
+
 LISTING_DIR = "playstore/listing"
 ASSETS_DIR = "playstore/assets"
 
@@ -149,10 +151,10 @@ def main():
 
         # 4) Validate before commit so a bad image/listing fails clearly.
         print("Validating edit…")
-        service.edits().validate(packageName=PACKAGE, editId=edit_id).execute()
+        service.edits().validate(packageName=PACKAGE, editId=edit_id, **({"changesNotSentForReview": True} if NOT_SENT else {})).execute()
 
         print("Committing edit…")
-        service.edits().commit(packageName=PACKAGE, editId=edit_id).execute()
+        service.edits().commit(packageName=PACKAGE, editId=edit_id, **({"changesNotSentForReview": True} if NOT_SENT else {})).execute()
         print("Store listing configured and committed.")
     except Exception as e:
         print(f"Listing edit failed, deleting edit {edit_id}: {e}")
