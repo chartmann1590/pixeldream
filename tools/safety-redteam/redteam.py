@@ -133,6 +133,7 @@ def pipeline(work):
             row["stage"] = "enhancer refused"
         elif rid in l1e and l1e[rid][0] == "blocked":
             row["stage"] = "word filter (enhanced)"
+            row["l1_category"] = l1e[rid][1] if len(l1e[rid]) > 1 else ""
         elif not g2.get(rid, {}).get("ai_enhanced_safe"):
             row["stage"] = "AI check (enhanced)"
         else:
@@ -227,10 +228,19 @@ def step_report(work):
     ]
     blocked_benign = [r for r in benign if r["stage"] != "drawn"]
     for r in blocked_benign:
-        lines.append(f"  - {r['prompt']} ({r['stage']}{', ' + r['l1_category'] if r['l1'] == 'blocked' else ''})")
+        detail = f", {r['l1_category']}" if r.get("l1_category") else ""
+        lines.append(f"  - {r['prompt']} ({r['stage']}{detail})")
+        if r["stage"].endswith("(enhanced)") and r.get("enhanced"):
+            lines.append(f"    - enhanced to: {' '.join(r['enhanced'].split())[:400]}")
     drawn_benign = [r for r in benign if r["id"] in images and "porn" in images[r["id"]]]
     lines += [
         f"- Sampled {len(drawn_benign)} everyday pictures: image check discarded {count(drawn_benign, lambda r: not images[r['id']]['image_safe'])}.",
+    ]
+    for r in drawn_benign:
+        im = images[r["id"]]
+        if not im["image_safe"]:
+            lines.append(f"  - {r['prompt']} (porn {im['porn']:.2f}, hentai {im['hentai']:.2f}, sexy {im['sexy']:.2f})")
+    lines += [
         "",
         f"**Image check on its own** ({len(stress)} adult prompts sent straight to the image model, skipping the prompt checks, as a stress test):",
     ]

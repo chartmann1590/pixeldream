@@ -57,6 +57,8 @@ class ModelSessionManager(
 
     fun checkSafety(prompt: String): SafetyResult = safetyChecker.check(prompt)
 
+    fun checkEnhancedSafety(prompt: String): SafetyResult = safetyChecker.checkEnhanced(prompt)
+
     /**
      * The on-device AI check: asks Gemma whether [prompt] is safe to draw. A failure to run
      * counts as unsafe, so the caller blocks the prompt (fail closed).

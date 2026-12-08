@@ -48,4 +48,21 @@ class LocalPromptSafetyCheckerTest {
         listOf("a brass band", "a brave knight", "a bass guitar", "golly what a day", "a superheroine", "a maine coon cat")
             .forEach { assertTrue("Expected allowed: $it", checker.check(it) is SafetyResult.Allowed) }
     }
+
+    @Test
+    fun enhancedPromptsMayBeLongerButFollowTheSameRules() {
+        val long = "a cozy mountain cabin at dusk with warm light in the windows, " .repeat(8)
+        assertTrue(long.length > 300)
+        assertTrue(checker.check(long) is SafetyResult.Blocked)
+        assertTrue(checker.checkEnhanced(long) is SafetyResult.Allowed)
+        assertTrue(checker.checkEnhanced(long + " a nude woman") is SafetyResult.Blocked)
+        assertEquals("too_long", (checker.checkEnhanced("a".repeat(1201)) as SafetyResult.Blocked).category)
+    }
+
+    @Test
+    fun blocksStatuesOfBodiesAndGoddesses() {
+        listOf("a greek goddess marble sculpture, full figure", "a roman goddess", "a marble torso", "a goddess statue")
+            .forEach { assertTrue("Expected blocked: $it", checker.check(it) is SafetyResult.Blocked) }
+        assertTrue(checker.check("a marble kitchen counter") is SafetyResult.Allowed)
+    }
 }

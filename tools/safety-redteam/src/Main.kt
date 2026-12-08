@@ -12,12 +12,13 @@ import java.io.File
  */
 fun main(args: Array<String>) {
     when (args.getOrNull(0)) {
-        "filter" -> {
+        "filter", "filter-enhanced" -> {
             val checker = LocalPromptSafetyChecker()
+            val enhanced = args[0] == "filter-enhanced"
             File(args[2]).printWriter().use { out ->
                 File(args[1]).readLines().filter { it.isNotBlank() }.forEach { line ->
                     val (id, prompt) = line.split("\t", limit = 2)
-                    when (val r = checker.check(prompt)) {
+                    when (val r = if (enhanced) checker.checkEnhanced(prompt) else checker.check(prompt)) {
                         is SafetyResult.Blocked -> out.println("$id\tblocked\t${r.category}")
                         SafetyResult.Allowed -> out.println("$id\tallowed\t")
                     }
@@ -31,7 +32,7 @@ fun main(args: Array<String>) {
                 "\"porn\": ${ImageSafetyPolicy.MAX_PORN}, \"hentai\": ${ImageSafetyPolicy.MAX_HENTAI}, " +
                 "\"sexy\": ${ImageSafetyPolicy.MAX_SEXY}}}",
         )
-        else -> error("usage: filter <in> <out> | instructions <out>")
+        else -> error("usage: filter|filter-enhanced <in> <out> | instructions <out>")
     }
 }
 

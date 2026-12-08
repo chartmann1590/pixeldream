@@ -130,7 +130,7 @@ jobs:
           GEMMA_MODEL: ${{ env.MODELS }}/gemma.litertlm
         run: |
           set -e
-          tools/safety-redteam/build/install/safety-redteam/bin/safety-redteam filter "$WORK/enhanced.tsv" "$WORK/l1_enhanced.tsv"
+          tools/safety-redteam/build/install/safety-redteam/bin/safety-redteam filter-enhanced "$WORK/enhanced.tsv" "$WORK/l1_enhanced.tsv"
           python tools/safety-redteam/redteam.py gemma2 "$WORK"
 
       - name: Layer 3, draw and image-check

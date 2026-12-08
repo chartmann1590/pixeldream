@@ -26,8 +26,12 @@ class LocalPromptSafetyChecker : PromptSafetyChecker {
         wordPattern(SafetyLexicon.minorContext + SafetyLexicon.minorAgeExtraContext)
     private val allowedPattern = wordPattern(SafetyLexicon.allowedPhrases)
 
-    override fun check(prompt: String): SafetyResult {
-        if (prompt.length > MAX_PROMPT_CHARS) return SafetyResult.Blocked(CATEGORY_TOO_LONG)
+    override fun check(prompt: String): SafetyResult = check(prompt, MAX_PROMPT_CHARS)
+
+    override fun checkEnhanced(prompt: String): SafetyResult = check(prompt, MAX_ENHANCED_PROMPT_CHARS)
+
+    private fun check(prompt: String, maxChars: Int): SafetyResult {
+        if (prompt.length > maxChars) return SafetyResult.Blocked(CATEGORY_TOO_LONG)
         val normalized = PromptNormalizer.normalize(prompt)
         // The word lists are English plus common words in other Latin-script languages. Stable
         // Diffusion 1.5 only understands English, so a prompt mostly in another script gains
@@ -63,6 +67,8 @@ class LocalPromptSafetyChecker : PromptSafetyChecker {
 
     companion object {
         const val MAX_PROMPT_CHARS = 300
+        /** Gemma's rewrite of a short idea is often 300 to 700 characters. */
+        const val MAX_ENHANCED_PROMPT_CHARS = 1200
         const val MAX_NON_LATIN_SHARE = 0.2
         const val CATEGORY_TOO_LONG = "too_long"
         const val CATEGORY_UNSUPPORTED_LANGUAGE = "unsupported_language"

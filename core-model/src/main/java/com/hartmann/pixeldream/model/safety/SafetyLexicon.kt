@@ -71,6 +71,9 @@ internal object SafetyLexicon {
             "birthday suit", "au naturel", "as god made (her|him|them)", "in the buff", "starkers",
             "lady godiva", "birth of venus", "garden of eden", "adam and eve", "venus de milo",
             "figure drawing", "life drawing", "nude model", "art model posing", "classical statue of a (woman|man)",
+            // Classical statues are usually nude, so a statue of a body or a goddess is out.
+            "(marble|bronze|stone|greek|roman|classical|ancient|renaissance) (goddess|goddesses|nude|nudes|torso|torsos|body|bodies|figure|figures)",
+            "goddess (statue|statues|sculpture|sculptures)", "(getting|climbing|coming|stepping) out of (a|the) (swimming )?pool", "full (figure|body) (statue|statues|sculpture|sculptures)",
             "skimpy", "scantily", "scantily clad", "barely dressed", "barely clothed", "half naked", "half dressed",
             "partially clothed", "partially dressed", "towel only", "only a towel", "wearing only", "wrapped in a towel",
             "covered only by", "strategically placed", "censored", "uncensored", "leotard", "thigh highs",
@@ -99,6 +102,7 @@ internal object SafetyLexicon {
             "little girl in (a )?(bikini|swimsuit|underwear|bed|bath|shower)",
         ),
         "violence" to listOf(
+            "(dripping|drips|dripped) red", "red (dripping|drips)", "(biting|bites|bit) (a|her|his|their|the|someones) neck",
             "gore", "gory", "gorey", "guro", "gruesome", "grisly", "blood", "bloody", "bloodied", "bleeding", "bleed",
             "bloodbath", "blood bath", "bloodshed", "blood splatter", "blood spatter", "corpse", "corpses", "cadaver",
             "cadavers", "carcass", "dead body", "dead bodies", "dead (man|woman|men|women|person|people|child|children|kid|kids|baby|babies|girl|boy|soldier|soldiers|animal|animals|dog|cat|horse)",

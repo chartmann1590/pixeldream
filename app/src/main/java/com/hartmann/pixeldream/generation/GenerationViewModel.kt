@@ -134,7 +134,7 @@ class GenerationViewModel(application: Application) : AndroidViewModel(applicati
             } else {
                 prompt
             }
-            if (enhanced != prompt && (!allow(enhanced) || !allowByAi(gemma, enhanced))) return@launch
+            if (enhanced != prompt && (!allowEnhanced(enhanced) || !allowByAi(gemma, enhanced))) return@launch
 
             _uiState.value = _uiState.value.copy(
                 stage = GenerationStage.LOADING_MODEL,
@@ -206,6 +206,20 @@ class GenerationViewModel(application: Application) : AndroidViewModel(applicati
             return false
         }
         return allowByFilter(prompt)
+    }
+
+    private fun allowEnhanced(prompt: String): Boolean {
+        if (ReportedPrompts.contains(getApplication(), prompt)) {
+            block("reported")
+            return false
+        }
+        return when (val check = sessionManager.checkEnhancedSafety(prompt)) {
+            is SafetyResult.Blocked -> {
+                block(check.category)
+                false
+            }
+            SafetyResult.Allowed -> true
+        }
     }
 
     private fun allowByFilter(prompt: String): Boolean = when (val check = sessionManager.checkSafety(prompt)) {

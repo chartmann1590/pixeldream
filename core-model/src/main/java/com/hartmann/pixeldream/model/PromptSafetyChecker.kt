@@ -7,7 +7,14 @@ package com.hartmann.pixeldream.model
  * heuristic without callers changing.
  */
 interface PromptSafetyChecker {
+    /** Checks what the user typed. */
     fun check(prompt: String): SafetyResult
+
+    /**
+     * Checks a prompt Gemma wrote from the user's idea. Same rules, but enhanced prompts are
+     * naturally longer than what people type, so they get a higher length limit.
+     */
+    fun checkEnhanced(prompt: String): SafetyResult = check(prompt)
 }
 
 sealed interface SafetyResult {
