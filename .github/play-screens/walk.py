@@ -43,11 +43,11 @@ def clear_system_dialogs():
         xml = adb("shell", "cat", "/sdcard/ui.xml").stdout
         try: root = ET.fromstring(xml[xml.find("<"):])
         except Exception: return
-        pkgs = {e.get("package") for e in root.iter("node")}
+        pkgs = {e.get("package") for e in root.iter("node") if "inputmethod" not in (e.get("package") or "")}
         if pkgs <= {pkg, "com.android.systemui", None}: return
         for e in root.iter("node"):
             t = (e.get("text") or "").strip()
-            if e.get("package") != pkg and re.match(r"^(cancel|not now|deny|don.t allow|no thanks)$", t, re.I):
+            if e.get("package") != pkg and re.match(r"^(cancel|not now|deny|don.t allow|no thanks|wait)$", t, re.I):
                 m = list(map(int, re.findall(r"\d+", e.get("bounds", ""))))
                 adb("shell", "input", "tap", str((m[0] + m[2]) // 2), str((m[1] + m[3]) // 2)); time.sleep(3); break
         else:
