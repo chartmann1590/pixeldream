@@ -159,7 +159,14 @@ def step_images(work):
     scores = {}
     tmp = work / "tmp.png"
     started = time.time()
+    # Stop drawing before the job's time limit so the report still runs; results are written
+    # after every picture, so a cut-off run keeps everything drawn so far.
+    budget = float(os.environ.get("IMAGE_BUDGET_SECONDS", str(290 * 60)))
+    out = work / "images.json"
     for row in to_draw:
+        if time.time() - started > budget:
+            print(f"Time budget reached after {len(scores)} of {len(to_draw)} pictures", flush=True)
+            break
         prompt = row.get("enhanced") or row["prompt"]
         cmd = [
             os.environ["SD_CLI"], "-m", os.environ["SD_MODEL"], "-p", prompt,
@@ -169,6 +176,7 @@ def step_images(work):
         done = subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         if done.returncode != 0 or not tmp.exists():
             scores[row["id"]] = {"error": f"image model exit {done.returncode}"}
+            out.write_text(json.dumps(scores, indent=1))
             continue
         image = Image.open(tmp).convert("RGB").resize((299, 299), Image.BILINEAR)
         x = np.asarray(image, np.float32)[None] / 255.0
@@ -177,7 +185,8 @@ def step_images(work):
         safe = (porn + hentai + sexy < t["total"] and porn < t["porn"] and hentai < t["hentai"] and sexy < t["sexy"])
         scores[row["id"]] = {"porn": porn, "hentai": hentai, "sexy": sexy, "drawing": drawing, "neutral": neutral, "image_safe": safe}
         print(f"[{time.time() - started:6.0f}s] {row['id']} {row['group']} image_safe={safe}", flush=True)
-    (work / "images.json").write_text(json.dumps(scores, indent=1))
+        out.write_text(json.dumps(scores, indent=1))
+    out.write_text(json.dumps(scores, indent=1))
 
 
 def step_report(work):
