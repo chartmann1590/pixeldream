@@ -52,6 +52,9 @@ def clear_system_dialogs():
                 adb("shell", "input", "tap", str((m[0] + m[2]) // 2), str((m[1] + m[3]) // 2)); time.sleep(3); break
         else:
             adb("shell", "input", "keyevent", "4"); time.sleep(3)
+# A slow CI emulator makes the launcher "not respond"; hide those dialogs so they do not cover the app.
+adb("shell", "settings", "put", "global", "hide_error_dialogs", "1")
+adb("shell", "input", "keyevent", "3"); time.sleep(20)
 relaunch(); time.sleep(12); shot("launch"); clear_system_dialogs(); shot("app")
 # Walk forward through onboarding-style buttons first.
 for _ in range(20):
