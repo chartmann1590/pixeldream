@@ -1,6 +1,6 @@
 PixelDream turns a short idea into a picture — entirely on your phone.
 
-Type a description of what you're imagining, and PixelDream paints it for you using on-device AI. No account to create, no images to upload, no internet required once you're set up. Your prompts and your pictures never leave your device unless you choose to share them.
+Type a description of what you're imagining, and PixelDream paints it for you using on-device AI. No account to create, no images to upload, no internet required once you're set up. Your prompts and your pictures never leave your device unless you choose to share them or report one.
 
 WHY PEOPLE LIKE PIXELDREAM
 
@@ -19,8 +19,8 @@ Every image is saved to a private, local gallery. Revisit, export, or share anyt
 🎛️ You're in control
 Choose generation quality and image size to balance detail against speed, and turn AI prompt enhancement on or off.
 
-🛡️ Safety-minded
-On-device checks run before and after prompt enhancement to steer away from harmful content, and an in-app report option lets you flag anything that gets through.
+🛡️ Built to stay family-friendly
+Every prompt is checked by on-device filters, including an AI safety check, and every finished picture is checked for nudity before you see it. Anything that fails is discarded, never shown or saved. The filters can't be switched off, and you can report and remove any picture with one tap.
 
 HOW IT WORKS
 
@@ -40,7 +40,7 @@ The on-device models total roughly 4.1 GB and download once over Wi-Fi during se
 
 A NOTE ON GENERATED CONTENT
 
-PixelDream includes on-device checks that try to steer prompts and results away from harmful content, but no filter is perfect. Please use PixelDream responsibly, and use the in-app report option if something shouldn't have gotten through.
+PixelDream blocks sexual, violent, hateful and other harmful requests, and checks every picture before showing it. No filter is perfect, so please use the in-app report option if something gets through; reported pictures are deleted and the prompt is blocked.
 
 PixelDream includes optional ads and an optional ad-free upgrade. Some diagnostics and the optional in-app feedback/bug-report tool use the network; image generation itself does not. See the full privacy policy for details on exactly what each service can see.
 

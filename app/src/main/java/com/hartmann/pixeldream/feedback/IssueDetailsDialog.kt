@@ -191,11 +191,8 @@ fun IssueDetailsDialog(
             }
 
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(
-                    onClick = { photoPicker.launch(androidx.activity.result.PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
-                    enabled = !postingComment,
-                    modifier = Modifier.weight(1f),
-                ) { Text(if (replyAttachment == null) "Attach" else "Replace") }
+                // No picture attachments: the issue tracker is public, and a picture could be a
+                // generated image that the safety filters never saw in this form.
                 Button(
                     onClick = {
                         postingComment = true
@@ -203,7 +200,7 @@ fun IssueDetailsDialog(
                         viewModel.postComment(
                             report = issue,
                             text = replyDraft,
-                            attachmentUri = replyAttachment,
+                            attachmentUri = null,
                         ) { result ->
                             postingComment = false
                             when (result) {
@@ -216,7 +213,7 @@ fun IssueDetailsDialog(
                             }
                         }
                     },
-                    enabled = !postingComment && (replyDraft.isNotBlank() || replyAttachment != null),
+                    enabled = !postingComment && replyDraft.isNotBlank(),
                     modifier = Modifier.weight(1f),
                 ) {
                     if (postingComment) {
