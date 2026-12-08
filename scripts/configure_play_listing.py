@@ -151,7 +151,10 @@ def main():
 
         # 4) Validate before commit so a bad image/listing fails clearly.
         print("Validating edit…")
-        service.edits().validate(packageName=PACKAGE, editId=edit_id, **({"changesNotSentForReview": True} if NOT_SENT else {})).execute()
+        # The client library's validate() takes no changesNotSentForReview,
+        # so draft uploads skip it; commit() below still checks the edit.
+        if not NOT_SENT:
+            service.edits().validate(packageName=PACKAGE, editId=edit_id).execute()
 
         print("Committing edit…")
         service.edits().commit(packageName=PACKAGE, editId=edit_id, **({"changesNotSentForReview": True} if NOT_SENT else {})).execute()
