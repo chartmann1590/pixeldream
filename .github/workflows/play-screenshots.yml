@@ -1,0 +1,56 @@
+name: Play screenshots
+# Builds a debug APK, runs it on an emulator and saves screenshots of its screens as an
+# artifact. The emulator can't generate pictures (models are 4 GB, ARM only), so this checks
+# the screens, settings and safety wording, not image generation.
+on:
+  push:
+    branches: ['safety/**', 'play/**']
+permissions:
+  contents: read
+jobs:
+  screenshots:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      FEEDBACK_PROXY_URL: ${{ secrets.FEEDBACK_PROXY_URL }}
+      GH_REPO_OWNER: ${{ secrets.GH_REPO_OWNER }}
+      GH_REPO_NAME: ${{ secrets.GH_REPO_NAME }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: android-actions/setup-android@v4
+      - run: sdkmanager "ndk;27.0.12077973" "cmake;3.22.1"
+      - uses: gradle/actions/setup-gradle@v3
+      - name: Decode google-services.json
+        env:
+          GOOGLE_SERVICES_JSON_B64: ${{ secrets.GOOGLE_SERVICES_JSON_B64 }}
+        run: echo "$GOOGLE_SERVICES_JSON_B64" | base64 -d > app/google-services.json
+      - name: Build
+        run: ./gradlew assembleDebug --no-daemon --stacktrace
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+      - name: Run on emulator and take screenshots
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          arch: x86_64
+          target: google_apis
+          profile: pixel_6
+          ram-size: 8192M
+          emulator-boot-timeout: 900
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
+          disable-animations: true
+          script: |
+            APK=$(ls app/build/outputs/apk/debug/*.apk | head -1); AAPT=$(ls $ANDROID_HOME/build-tools/*/aapt | tail -1); PKG=$($AAPT dump badging "$APK" | sed -n "s/package: name='\([^']*\)'.*/\1/p"); echo "Package $PKG"; adb install -r -g "$APK"; mkdir -p screens; python3 .github/play-screens/walk.py "$PKG" screens
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: play-screenshots
+          path: screens/
