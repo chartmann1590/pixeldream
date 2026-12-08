@@ -51,16 +51,23 @@ def clear_system_dialogs():
                 m = list(map(int, re.findall(r"\d+", e.get("bounds", ""))))
                 adb("shell", "input", "tap", str((m[0] + m[2]) // 2), str((m[1] + m[3]) // 2)); time.sleep(3); break
         else:
+            print("pressing Back over", sorted(p for p in pkgs if p), flush=True)
             adb("shell", "input", "keyevent", "4"); time.sleep(3)
 # A slow CI emulator makes the launcher "not respond"; hide those dialogs so they do not cover the app.
 adb("shell", "settings", "put", "global", "hide_error_dialogs", "1")
 adb("shell", "input", "keyevent", "3"); time.sleep(20)
-relaunch(); time.sleep(12); shot("launch"); clear_system_dialogs(); shot("app")
+relaunch(); time.sleep(12); shot("launch")
+print("foreground after launch:", foreground(), flush=True)
+crash = adb("logcat", "-d", "-b", "crash").stdout
+if crash.strip(): print("CRASH LOG\n" + crash[-6000:], flush=True)
+clear_system_dialogs(); shot("app")
 # Walk forward through onboarding-style buttons first.
 for _ in range(20):
     ns, _ = nodes(); fwd = [x for x in ns if FORWARD.match(x[0])]
     if not fwd: break
     label, x, y = fwd[0]; adb("shell", "input", "tap", str(x), str(y)); time.sleep(5); clear_system_dialogs(); shot("after_" + label)
+    if foreground() != pkg:
+        print("left the app after", label, "->", foreground(), flush=True); relaunch(); clear_system_dialogs(); shot("relaunched")
 home, _ = nodes(); seen = set()
 for label, x, y in home[:14]:
     if label in seen or SKIP.search(label): continue
@@ -70,3 +77,5 @@ for label, x, y in home[:14]:
     adb("shell", "input", "keyevent", "4"); time.sleep(3)
 for i in range(2):
     adb("shell", "input", "swipe", "540", "1600", "540", "500"); time.sleep(2); shot(f"scroll_{i}")
+
+print("CRASH LOG AT END\n" + adb("logcat", "-d", "-b", "crash").stdout[-6000:], flush=True)
