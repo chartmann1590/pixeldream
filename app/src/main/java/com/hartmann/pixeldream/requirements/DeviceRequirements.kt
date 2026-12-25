@@ -47,11 +47,52 @@ data class RequirementReport(val checks: List<RequirementCheck>) {
 }
 
 
+/**
+ * Outcome of the low-end device gate (see [DeviceRequirements.gate]).
+ *
+ * [BLOCKED] means at least one minimum requirement failed: the app refuses to
+ * run and shows the unsupported-device screen. [WARN] means every minimum is
+ * met but at least one recommended threshold is missed: the app runs and shows
+ * a dismissible warning once. [PASS] means the device meets all recommendations.
+ */
+enum class GateDecision { PASS, WARN, BLOCKED }
+
+
+/**
+ * A single recommended (non-blocking) threshold check. Same shape as
+ * [RequirementCheck] minus the pass/fail flag, so the UI can render warnings
+ * uniformly.
+ */
+data class RecommendationCheck(
+    val label: String,
+    val recommended: String,
+    val actual: String,
+)
+
+
+/**
+ * Result of [DeviceRequirements.gate]: the decision plus the data the UI needs
+ * to render either the blocked screen (failed minimum checks) or the warning
+ * dialog (missed recommendations).
+ */
+data class GateResult(
+    val decision: GateDecision,
+    val failedMinimums: List<RequirementCheck>,
+    val missedRecommendations: List<RecommendationCheck>,
+)
+
+
 object DeviceRequirements {
     const val MIN_RAM_BYTES = 6L * 1024 * 1024 * 1024
     const val MIN_FREE_STORAGE_BYTES = 5L * 1024 * 1024 * 1024
     const val MIN_CPU_CORES = 8
     const val MIN_API = 29
+
+    // Recommended (non-blocking) thresholds. Devices below these still run, but
+    // get a dismissible warning because generation will be slow or unstable.
+    const val REC_RAM_BYTES = 8L * 1024 * 1024 * 1024
+    const val REC_API = 33
+    const val REC_EFFECTIVE_FREE_STORAGE_BYTES = 8L * 1024 * 1024 * 1024
 
 
     fun collectSpecs(context: Context): DeviceSpecs {
@@ -139,6 +180,73 @@ object DeviceRequirements {
 
 
     fun evaluateDevice(context: Context): RequirementReport = evaluate(collectSpecs(context))
+
+
+    /**
+     * Pure low-end device gate. [report] comes from [evaluate]; the decision is:
+     * - BLOCKED if any minimum check failed (the app must not run on hardware
+     *   that cannot host the models at all).
+     * - WARN if all minimums pass but any recommendation is missed:
+     *   - RAM below 8 GB
+     *   - Android API below 33
+     *   - effective free storage (free + already-downloaded models) below 8 GB
+     * - PASS otherwise.
+     */
+    fun gate(report: RequirementReport): GateResult {
+        val failed = report.checks.filter { !it.passed }
+        return if (failed.isEmpty()) {
+            GateResult(GateDecision.PASS, emptyList(), emptyList())
+        } else {
+            GateResult(GateDecision.BLOCKED, failed, emptyList())
+        }
+    }
+
+
+    /**
+     * Full gate with access to the raw [specs]: BLOCKED if any minimum failed,
+     * WARN if any recommendation is missed, PASS otherwise. This is the variant
+     * the app uses at startup, because recommendations need the raw numbers
+     * (labels alone are not a reliable source).
+     */
+    fun gateWithSpecs(specs: DeviceSpecs, report: RequirementReport): GateResult {
+        val failed = report.checks.filter { !it.passed }
+        if (failed.isNotEmpty()) {
+            return GateResult(GateDecision.BLOCKED, failed, emptyList())
+        }
+        val missed = mutableListOf<RecommendationCheck>()
+        if (specs.totalRamBytes < REC_RAM_BYTES) {
+            missed += RecommendationCheck(
+                label = "RAM",
+                recommended = "8 GB RAM recommended",
+                actual = "${formatBytes(specs.totalRamBytes)} RAM",
+            )
+        }
+        if (specs.androidApi < REC_API) {
+            missed += RecommendationCheck(
+                label = "Android version",
+                recommended = "Android 13 (API 33) or higher recommended",
+                actual = apiLabel(specs.androidApi),
+            )
+        }
+        val effectiveFree = specs.freeStorageBytes + specs.installedModelBytes
+        if (effectiveFree < REC_EFFECTIVE_FREE_STORAGE_BYTES) {
+            missed += RecommendationCheck(
+                label = "Free storage",
+                recommended = "8 GB free storage recommended",
+                actual = buildString {
+                    append("${formatBytes(specs.freeStorageBytes)} free")
+                    if (specs.installedModelBytes > 0L) {
+                        append(" (+ ${formatBytes(specs.installedModelBytes)} in downloaded models)")
+                    }
+                },
+            )
+        }
+        return GateResult(
+            decision = if (missed.isEmpty()) GateDecision.PASS else GateDecision.WARN,
+            failedMinimums = emptyList(),
+            missedRecommendations = missed,
+        )
+    }
 
 
     fun formatBytes(bytes: Long): String = "%.1f GB".format(bytes / 1_073_741_824.0)
