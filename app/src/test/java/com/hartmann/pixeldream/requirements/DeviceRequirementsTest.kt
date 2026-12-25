@@ -124,4 +124,152 @@ class DeviceRequirementsTest {
         assertEquals("6.0 GB", DeviceRequirements.formatBytes(6L * 1024 * 1024 * 1024))
         assertEquals("3.8 GB", DeviceRequirements.formatBytes((3.8 * 1024 * 1024 * 1024).toLong()))
     }
+
+
+    // ---- Gate tests (low-end device hard gate) ----
+
+
+    private fun gate(specs: DeviceSpecs): GateResult =
+        DeviceRequirements.gateWithSpecs(specs, DeviceRequirements.evaluate(specs))
+
+
+    @Test
+    fun `gate passes a device meeting all recommendations`() {
+        val result = gate(
+            specs(
+                totalRamBytes = DeviceRequirements.REC_RAM_BYTES,
+                freeStorageBytes = DeviceRequirements.REC_EFFECTIVE_FREE_STORAGE_BYTES,
+                androidApi = DeviceRequirements.REC_API,
+            ),
+        )
+        assertEquals(GateDecision.PASS, result.decision)
+        assertTrue(result.failedMinimums.isEmpty())
+        assertTrue(result.missedRecommendations.isEmpty())
+    }
+
+
+    @Test
+    fun `device exactly at minimums warns instead of blocking`() {
+        // 6 GB RAM / API 29 / 5 GB storage meet the minimums but miss every
+        // recommendation: must be WARN, never BLOCKED.
+        val result = gate(specs())
+        assertEquals(GateDecision.WARN, result.decision)
+        assertTrue(result.failedMinimums.isEmpty())
+        assertEquals(
+            listOf("RAM", "Android version", "Free storage"),
+            result.missedRecommendations.map { it.label },
+        )
+    }
+
+
+    @Test
+    fun `gate blocks when a minimum fails`() {
+        val result = gate(specs(totalRamBytes = 4L * 1024 * 1024 * 1024))
+        assertEquals(GateDecision.BLOCKED, result.decision)
+        assertEquals(listOf("RAM"), result.failedMinimums.map { it.label })
+        // No recommendations reported when blocked; the blocked screen lists
+        // the failed minimums instead.
+        assertTrue(result.missedRecommendations.isEmpty())
+    }
+
+
+    @Test
+    fun `gate blocks on any failed minimum even if recommendations are met`() {
+        val result = gate(specs(is64Bit = false))
+        assertEquals(GateDecision.BLOCKED, result.decision)
+        assertEquals(listOf("Processor"), result.failedMinimums.map { it.label })
+    }
+
+
+    @Test
+    fun `gate warns when RAM is below recommendation but above minimum`() {
+        val result = gate(
+            specs(
+                totalRamBytes = 7L * 1024 * 1024 * 1024,
+                freeStorageBytes = DeviceRequirements.REC_EFFECTIVE_FREE_STORAGE_BYTES,
+                androidApi = DeviceRequirements.REC_API,
+            ),
+        )
+        assertEquals(GateDecision.WARN, result.decision)
+        assertEquals(listOf("RAM"), result.missedRecommendations.map { it.label })
+    }
+
+
+    @Test
+    fun `gate warns when API is below recommendation but above minimum`() {
+        val result = gate(
+            specs(
+                totalRamBytes = DeviceRequirements.REC_RAM_BYTES,
+                freeStorageBytes = DeviceRequirements.REC_EFFECTIVE_FREE_STORAGE_BYTES,
+                androidApi = DeviceRequirements.REC_API - 1,
+            ),
+        )
+        assertEquals(GateDecision.WARN, result.decision)
+        assertEquals(listOf("Android version"), result.missedRecommendations.map { it.label })
+    }
+
+
+    @Test
+    fun `gate warns when effective free storage is below recommendation`() {
+        val result = gate(
+            specs(
+                totalRamBytes = DeviceRequirements.REC_RAM_BYTES,
+                freeStorageBytes = 6L * 1024 * 1024 * 1024,
+                installedModelBytes = 0L,
+                androidApi = DeviceRequirements.REC_API,
+            ),
+        )
+        assertEquals(GateDecision.WARN, result.decision)
+        assertEquals(listOf("Free storage"), result.missedRecommendations.map { it.label })
+    }
+
+
+    @Test
+    fun `installed models count toward the recommended storage too`() {
+        // 6 GB free + 2 GB installed models = 8 GB effective: meets the
+        // recommendation, no storage warning.
+        val result = gate(
+            specs(
+                freeStorageBytes = 6L * 1024 * 1024 * 1024,
+                installedModelBytes = 2L * 1024 * 1024 * 1024,
+                androidApi = DeviceRequirements.REC_API,
+            ),
+        )
+        assertEquals(GateDecision.WARN, result.decision) // RAM/API still default to minimums
+        assertTrue(result.missedRecommendations.none { it.label == "Free storage" })
+    }
+
+
+    @Test
+    fun `gate collects all missed recommendations`() {
+        val result = gate(
+            specs(
+                totalRamBytes = 7L * 1024 * 1024 * 1024,
+                freeStorageBytes = 6L * 1024 * 1024 * 1024,
+                androidApi = 31,
+            ),
+        )
+        assertEquals(GateDecision.WARN, result.decision)
+        assertEquals(
+            listOf("RAM", "Android version", "Free storage"),
+            result.missedRecommendations.map { it.label },
+        )
+    }
+
+
+    @Test
+    fun `report-only gate blocks on failed minimums`() {
+        val report = DeviceRequirements.evaluate(specs(cpuCores = 4))
+        val result = DeviceRequirements.gate(report)
+        assertEquals(GateDecision.BLOCKED, result.decision)
+        assertEquals(listOf("CPU cores"), result.failedMinimums.map { it.label })
+    }
+
+
+    @Test
+    fun `report-only gate passes a clean report`() {
+        val report = DeviceRequirements.evaluate(specs())
+        val result = DeviceRequirements.gate(report)
+        assertEquals(GateDecision.PASS, result.decision)
+    }
 }
