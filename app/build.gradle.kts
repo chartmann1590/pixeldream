@@ -142,6 +142,9 @@ dependencies {
     implementation(project(":core-data"))
     implementation(project(":core-billing"))
     implementation(project(":core-ui"))
+    // play-services-ads 25.6.0+ includes hsdp 2.2.0 which fixes crash when
+    // HsdpShimActivity receives intent without target_package_name extra
+    // (issue #101). Previous versions (≤25.5.0) pull in hsdp 2.0.1 which crashes.
     implementation(libs.play.services.ads)
     implementation(libs.play.review.ktx)
     implementation(libs.user.messaging.platform)
