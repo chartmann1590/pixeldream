@@ -81,7 +81,11 @@ android {
         buildConfigField("String", "FEEDBACK_ASSETS_DIR", "\"feedback-assets\"")
 
         ndk {
+            // Include all ABIs supported by onnxruntime-android to prevent UnsatisfiedLinkError
+            // on devices with different architectures (32-bit ARM, x86, x86_64)
             abiFilters += "arm64-v8a"
+            abiFilters += "armeabi-v7a"
+            abiFilters += "x86_64"
             debugSymbolLevel = "FULL"
         }
 
